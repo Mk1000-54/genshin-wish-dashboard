@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { RADIANCE_STACK_B_CONFIG } from '../../core/constants/gachaRules.js';
 import { translateItemName } from '../i18n/itemTranslator.js';
 import { useLanguage } from '../i18n/LanguageContext.jsx';
@@ -89,18 +89,19 @@ export function CapturingRadianceCard({ charState }) {
                         return (
                             <div
                                 key={step}
+                                tabIndex={0}
                                 title={tooltipText}
-                                className={`group relative flex h-8 cursor-help items-center justify-center rounded-md text-xs font-bold transition ${
+                                className={`group relative flex h-8 cursor-help items-center justify-center rounded-md text-xs font-bold outline-none transition ${
                                     isCurrent
                                         ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200'
                                         : isActive
                                             ? 'bg-amber-500/40 text-amber-100'
-                                            : 'bg-[#151824] text-slate-400 hover:bg-[#23283d] hover:text-white'
+                                            : 'bg-[#151824] text-slate-400 hover:bg-[#23283d] hover:text-white focus:bg-[#23283d] focus:text-white'
                                 }`}
                             >
                                 {step}
                                 <span
-                                    className={`pointer-events-none absolute -top-9 z-30 hidden whitespace-nowrap rounded-md border border-[#3a425e] bg-[#10131d] px-2 py-1 text-[11px] font-semibold text-amber-200 shadow-lg group-hover:block ${
+                                    className={`pointer-events-none absolute -top-9 z-30 hidden whitespace-nowrap rounded-md border border-[#3a425e] bg-[#10131d] px-2 py-1 text-[11px] font-semibold text-amber-200 shadow-lg group-hover:block group-focus:block ${
                                         step <= 1
                                             ? 'left-0'
                                             : step >= 8
@@ -339,7 +340,7 @@ export function MeanReversionCard({
 }
 
 /**
- * 4. 5성 획득 기록 (캐릭터 수동 보정 모드 포함)
+ * 4. 5성 획득 기록 (캐릭터 수동 보정 모드 + 모바일 뷰포트 대응 포함)
  */
 export function Star5HistoryList({
                                      taggedStar5Items = [],
@@ -355,6 +356,7 @@ export function Star5HistoryList({
     const { lang, t } = useLanguage();
     const [isCalibrating, setIsCalibrating] = useState(false);
     const [selectedCalibrateKey, setSelectedCalibrateKey] = useState(null);
+    const calibrationPanelRef = useRef(null);
 
     useEffect(() => {
         if (category !== 'character') {
@@ -439,6 +441,21 @@ export function Star5HistoryList({
         });
     };
 
+    const handleSelectCardInCalibrateMode = (itemKey) => {
+        if (onClearCalibrationError) onClearCalibrationError();
+        setSelectedCalibrateKey(itemKey);
+
+        // 모바일 등 좁은 화면에서 하단 카드를 선택했을 때 상단 선택 바가 가려져 있으면 부드럽게 스크롤
+        requestAnimationFrame(() => {
+            const panelEl = calibrationPanelRef.current;
+            if (!panelEl) return;
+            const rect = panelEl.getBoundingClientRect();
+            if (rect.top < 76) {
+                panelEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        });
+    };
+
     const handleOutcomeOptionClick = (targetOutcome) => {
         if (!selectedCalibrateItem || !onApplyCharacterCalibration) return;
         const localizedName = translateItemName(selectedCalibrateItem.name, lang);
@@ -487,12 +504,29 @@ export function Star5HistoryList({
                 )}
             </div>
 
+            {/* 잘림 방지용 통합 상태 알림 배너 (모바일/데스크톱 공통) */}
+            {cardNotice && (
+                <div
+                    className={`mb-3.5 break-keep rounded-xl border px-3.5 py-2.5 text-xs font-medium leading-relaxed sm:text-sm ${
+                        cardNotice.type === 'warning'
+                            ? 'border-amber-400/60 bg-amber-500/10 text-amber-200'
+                            : 'border-emerald-400/60 bg-emerald-500/10 text-emerald-200'
+                    }`}
+                >
+                    {cardNotice.type === 'warning' ? '⚠️ ' : '✓ '}
+                    {cardNotice.text}
+                </div>
+            )}
+
             {/* 캐릭터 수동 보정 인터랙티브 바 */}
             {category === 'character' && isCalibrating && displayItems.length > 0 && (
-                <div className="mb-4 rounded-xl border border-sky-400/40 bg-[#151a2b] p-3.5 shadow-inner sm:p-4">
+                <div
+                    ref={calibrationPanelRef}
+                    className="mb-4 scroll-mt-24 rounded-xl border border-sky-400/40 bg-[#151a2b] p-3.5 shadow-inner sm:p-4"
+                >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         {!selectedCalibrateItem ? (
-                            <p className="text-xs font-medium text-sky-200 sm:text-sm">
+                            <p className="break-keep text-xs font-medium text-sky-200 sm:text-sm">
                                 {t('calibrationSelectHint')}
                             </p>
                         ) : (
@@ -527,7 +561,7 @@ export function Star5HistoryList({
                         <div className="mt-3 border-t border-[#283049] pt-3">
                             {selectedCalibrateItem.canCalibrate ? (
                                 <>
-                                    <p className="text-xs font-semibold text-slate-200">
+                                    <p className="break-keep text-xs font-semibold text-slate-200">
                                         {t('calibrationPrompt')}
                                     </p>
                                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -578,7 +612,7 @@ export function Star5HistoryList({
                                     </div>
                                 </>
                             ) : (
-                                <p className="text-xs text-amber-300/90">
+                                <p className="break-keep text-xs text-amber-300/90">
                                     ⚠️ {selectedCalibrateItem.blockReason}
                                 </p>
                             )}
@@ -586,7 +620,7 @@ export function Star5HistoryList({
                     )}
 
                     {calibrationError && (
-                        <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs leading-relaxed text-rose-200">
+                        <div className="mt-3 break-keep rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs leading-relaxed text-rose-200">
                             ⚠️ {calibrationError}
                         </div>
                     )}
@@ -639,8 +673,7 @@ export function Star5HistoryList({
                                     key={item.itemKey || idx}
                                     onClick={(e) => {
                                         if (category === 'character' && isCalibrating) {
-                                            if (onClearCalibrationError) onClearCalibrationError();
-                                            setSelectedCalibrateKey(item.itemKey);
+                                            handleSelectCardInCalibrateMode(item.itemKey);
                                             return;
                                         }
                                         if ((category === 'character' || category === 'weapon') && onSelectStar5Item) {
@@ -656,22 +689,6 @@ export function Star5HistoryList({
                                                 : ''
                                     }`}
                                 >
-                                    {isNoticed && !isCalibrating && (
-                                        <div
-                                            onClick={(e) => e.stopPropagation()}
-                                            className={`pointer-events-none absolute left-1/2 z-40 w-56 max-w-[80vw] -translate-x-1/2 break-keep rounded-lg border px-2.5 py-2 text-center text-[11px] font-medium leading-snug shadow-2xl sm:w-64 ${
-                                                cardNotice.placement === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2'
-                                            } ${
-                                                cardNotice.type === 'warning'
-                                                    ? 'border-amber-400/70 bg-[#18161a]/95 text-amber-200'
-                                                    : 'border-emerald-400/70 bg-[#121c20]/95 text-emerald-200'
-                                            }`}
-                                        >
-                                            {cardNotice.type === 'warning' ? '⚠️ ' : '✓ '}
-                                            {cardNotice.text}
-                                        </div>
-                                    )}
-
                                     <div className="flex items-center justify-between gap-1.5">
                                         <span className="truncate text-xs font-bold text-white sm:text-sm">
                                             {localizedName}
