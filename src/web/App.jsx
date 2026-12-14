@@ -8,6 +8,7 @@ import * as deduplicator from '../core/parser/deduplicator.js';
 import { exportWishesToExcel } from '../core/parser/excelExporter.js';
 import {
     analyzeCharacterProbabilityState,
+    reconcileCharacterManualOverrides,
     analyzeWeaponProbabilityState,
 } from '../core/math/capturingRadiance.js';
 import {
@@ -45,7 +46,11 @@ function normalizeLoadedState(raw) {
             standard: Array.isArray(raw?.wishes?.standard) ? raw.wishes.standard : [],
         },
         weaponLossOffset: Number.isFinite(raw?.weaponLossOffset) ? raw.weaponLossOffset : 0,
+        firstCharGuaranteedItemKey: raw?.firstCharGuaranteedItemKey
+            ? String(raw.firstCharGuaranteedItemKey)
+            : null,
         manualRadianceIds: Array.isArray(raw?.manualRadianceIds) ? raw.manualRadianceIds : [],
+        manualNormalIds: Array.isArray(raw?.manualNormalIds) ? raw.manualNormalIds : [],
         manualWeaponOrbitIds: Array.isArray(raw?.manualWeaponOrbitIds)
             ? raw.manualWeaponOrbitIds
             : [],
@@ -78,6 +83,7 @@ export default function App() {
     const [chartMode, setChartMode] = useState('featured5');
     const [isImportOpen, setIsImportOpen] = useState(false);
     const [cardNotice, setCardNotice] = useState(null);
+    const [calibrationError, setCalibrationError] = useState('');
 
     useEffect(() => {
         if (!cardNotice) return;
@@ -97,12 +103,27 @@ export default function App() {
     const {
         wishes,
         weaponLossOffset,
+        firstCharGuaranteedItemKey,
         manualRadianceIds,
+        manualNormalIds,
         manualWeaponOrbitIds,
         lastUpdated,
     } = dashboardState;
 
+    const formatCalibrationFailure = (diagnosis) => {
+        if (!diagnosis) return t('calibrationContradictionGeneric');
+        const targetName = diagnosis.itemName || '';
+        if (diagnosis.code === 'LOW_STACK_FOR_RADIANCE') {
+            return t('calibrationContradictionLowStack', { name: targetName });
+        }
+        if (diagnosis.code === 'FORCED_RADIANCE_9') {
+            return t('calibrationContradictionForced9', { name: targetName });
+        }
+        return t('calibrationContradictionGeneric');
+    };
+
     const handleImportSuccess = (importedData, sourceType) => {
+        setCalibrationError('');
         setDashboardState((prev) => {
             const nextWishes = {
                 character: mergeCategoryWishes(
@@ -122,10 +143,12 @@ export default function App() {
                 ),
             };
 
-            const recheckedChar = analyzeCharacterProbabilityState(
-                nextWishes.character,
-                prev.manualRadianceIds
-            );
+            const reconciledChar = reconcileCharacterManualOverrides(nextWishes.character, {
+                firstGuaranteedKey: prev.firstCharGuaranteedItemKey,
+                manualRadianceIds: prev.manualRadianceIds,
+                manualNormalIds: prev.manualNormalIds,
+            });
+
             const recheckedWep = analyzeWeaponProbabilityState(
                 nextWishes.weapon,
                 prev.manualWeaponOrbitIds,
@@ -135,7 +158,9 @@ export default function App() {
             const saved = saveDashboardData({
                 ...prev,
                 wishes: nextWishes,
-                manualRadianceIds: recheckedChar.validManualIds,
+                firstCharGuaranteedItemKey: reconciledChar.firstCharGuaranteedItemKey,
+                manualRadianceIds: reconciledChar.manualRadianceIds,
+                manualNormalIds: reconciledChar.manualNormalIds,
                 manualWeaponOrbitIds: recheckedWep.validManualOrbitIds,
             });
 
@@ -175,6 +200,111 @@ export default function App() {
                 ...prev,
                 weaponLossOffset: nextOffset,
                 manualWeaponOrbitIds: [],
+            });
+            return normalizeLoadedState(saved);
+        });
+    };
+
+    /**
+     * 캐릭터 수동 보정 모드에서 특정 5성 카드의 판정('반천' | '확천' | '별포') 변경
+     */
+    const handleApplyCharacterCalibration = (item, targetOutcome) => {
+        if (!item?.itemKey) return;
+        setCalibrationError('');
+
+        setDashboardState((prev) => {
+            const key = String(item.itemKey);
+            let nextFirstGuarKey = prev.firstCharGuaranteedItemKey;
+            let nextRadIds = prev.manualRadianceIds.filter((id) => id !== key);
+            let nextNormIds = prev.manualNormalIds.filter((id) => id !== key);
+
+            if (targetOutcome === '확천') {
+                if (!item.isFirstCharStar5 || !item.isFeatured) {
+                    setCalibrationError(t('calibrationContradictionGeneric'));
+                    return prev;
+                }
+                nextFirstGuarKey = key;
+            } else if (targetOutcome === '별포') {
+                if (!item.isFeatured || !item.isAfter50) {
+                    setCalibrationError(t('calibrationContradictionGeneric'));
+                    return prev;
+                }
+                if (nextFirstGuarKey === key) {
+                    nextFirstGuarKey = null;
+                }
+                nextRadIds = [...nextRadIds, key];
+            } else {
+                // '반천' 선택
+                if (nextFirstGuarKey === key) {
+                    nextFirstGuarKey = null;
+                }
+                // 기본 시뮬레이션상 9스택 이상으로 강제 별포가 되는 경우라면, 초기 스택을 낮춰 반천이 성립하는지 검증
+                const probeWithoutNormal = analyzeCharacterProbabilityState(prev.wishes.character, {
+                    firstGuaranteedKey: nextFirstGuarKey,
+                    manualRadianceIds: nextRadIds,
+                    manualNormalIds: nextNormIds,
+                });
+                const probedCard = probeWithoutNormal.taggedStar5List.find(
+                    (entry) => entry.itemKey === key
+                );
+                if (probedCard && probedCard.pullOutcome === '별포') {
+                    nextNormIds = [...nextNormIds, key];
+                }
+            }
+
+            const simulated = analyzeCharacterProbabilityState(prev.wishes.character, {
+                firstGuaranteedKey: nextFirstGuarKey,
+                manualRadianceIds: nextRadIds,
+                manualNormalIds: nextNormIds,
+            });
+
+            if (!simulated.isValid) {
+                setCalibrationError(formatCalibrationFailure(simulated.failureDiagnosis));
+                return prev;
+            }
+
+            const saved = saveDashboardData({
+                ...prev,
+                firstCharGuaranteedItemKey: simulated.effectiveFirstGuaranteedKey,
+                manualRadianceIds: simulated.validManualIds,
+                manualNormalIds: simulated.validManualNormalIds,
+            });
+
+            const outcomeLabel =
+                targetOutcome === '확천'
+                    ? t('badgeGuaranteed')
+                    : targetOutcome === '별포'
+                        ? t('badgeRadiance')
+                        : t('badgeHalfWin');
+
+            setCardNotice({
+                itemKey: key,
+                type: 'success',
+                placement: 'top',
+                text: t('calibrationApplied', {
+                    name: item.name,
+                    outcome: outcomeLabel,
+                }),
+            });
+
+            return normalizeLoadedState(saved);
+        });
+    };
+
+    const handleResetCharacterCalibration = () => {
+        setCalibrationError('');
+        setDashboardState((prev) => {
+            const saved = saveDashboardData({
+                ...prev,
+                firstCharGuaranteedItemKey: null,
+                manualRadianceIds: [],
+                manualNormalIds: [],
+            });
+            setCardNotice({
+                itemKey: '__calibration_reset__',
+                type: 'success',
+                placement: 'bottom',
+                text: t('calibrationResetDone'),
             });
             return normalizeLoadedState(saved);
         });
@@ -245,6 +375,7 @@ export default function App() {
             return;
         }
 
+        // 일반 보기 상태에서는 기존 6~8스택 퀵 토글 유지
         if (!item.canToggleRadiance) {
             setCardNotice({
                 itemKey: item.itemKey,
@@ -261,33 +392,37 @@ export default function App() {
                 ? prev.manualRadianceIds.filter((id) => id !== item.itemKey)
                 : [...prev.manualRadianceIds, item.itemKey];
 
-            const simulated = analyzeCharacterProbabilityState(prev.wishes.character, candidateIds);
-
-            const saved = saveDashboardData({
-                ...prev,
-                manualRadianceIds: simulated.validManualIds,
+            const simulated = analyzeCharacterProbabilityState(prev.wishes.character, {
+                firstGuaranteedKey: prev.firstCharGuaranteedItemKey,
+                manualRadianceIds: candidateIds,
+                manualNormalIds: prev.manualNormalIds,
             });
 
-            if (simulated.conflictItems.length > 0) {
-                const conflictNames = simulated.conflictItems
-                    .map((c) => `${c.name}(${c.stackBefore})`)
-                    .join(', ');
+            if (!simulated.isValid) {
                 setCardNotice({
                     itemKey: item.itemKey,
                     type: 'warning',
                     placement,
-                    text: t('noticeRadianceConflict', { names: conflictNames }),
+                    text: formatCalibrationFailure(simulated.failureDiagnosis),
                 });
-            } else {
-                setCardNotice({
-                    itemKey: item.itemKey,
-                    type: 'success',
-                    placement,
-                    text: exists
-                        ? t('noticeRadianceUnset', { stack: item.stackBefore })
-                        : t('noticeRadianceSet', { stack: item.stackBefore }),
-                });
+                return prev;
             }
+
+            const saved = saveDashboardData({
+                ...prev,
+                firstCharGuaranteedItemKey: simulated.effectiveFirstGuaranteedKey,
+                manualRadianceIds: simulated.validManualIds,
+                manualNormalIds: simulated.validManualNormalIds,
+            });
+
+            setCardNotice({
+                itemKey: item.itemKey,
+                type: 'success',
+                placement,
+                text: exists
+                    ? t('noticeRadianceUnset', { stack: item.stackBefore })
+                    : t('noticeRadianceSet', { stack: item.stackBefore }),
+            });
 
             return normalizeLoadedState(saved);
         });
@@ -297,6 +432,7 @@ export default function App() {
         const confirmed = window.confirm(t('resetConfirm'));
         if (!confirmed) return;
         const cleared = resetDashboardData();
+        setCalibrationError('');
         setDashboardState(normalizeLoadedState(cleared));
         setCardNotice({
             itemKey: '__reset__',
@@ -315,7 +451,11 @@ export default function App() {
         const wepDist = compute5StarDistribution('weapon');
         const stdDist = compute5StarDistribution('standard');
 
-        const charProbState = analyzeCharacterProbabilityState(charWishes, manualRadianceIds);
+        const charProbState = analyzeCharacterProbabilityState(charWishes, {
+            firstGuaranteedKey: firstCharGuaranteedItemKey,
+            manualRadianceIds,
+            manualNormalIds,
+        });
         const charStar5 = charWishes.filter((w) => w.rarity === 5);
         const charFeaturedCount = charStar5.filter((w) => w.isFeatured).length;
         const charCompletedPulls = Math.max(0, charWishes.length - charProbState.currentPity5);
@@ -476,7 +616,16 @@ export default function App() {
                 stdWepCount: stdStar5.filter((w) => w.itemType !== '캐릭터').length,
             },
         };
-    }, [wishes, weaponLossOffset, manualRadianceIds, manualWeaponOrbitIds, chartMode, t]);
+    }, [
+        wishes,
+        weaponLossOffset,
+        firstCharGuaranteedItemKey,
+        manualRadianceIds,
+        manualNormalIds,
+        manualWeaponOrbitIds,
+        chartMode,
+        t,
+    ]);
 
     const current = analytics[activeTab];
     const totalAllPulls =
@@ -492,6 +641,11 @@ export default function App() {
         current.targetTheoryMean,
         current.targetCount
     );
+
+    const hasManualCalibration =
+        Boolean(firstCharGuaranteedItemKey) ||
+        manualRadianceIds.length > 0 ||
+        manualNormalIds.length > 0;
 
     return (
         <div className="min-h-screen bg-[#151824] text-slate-100">
@@ -519,7 +673,6 @@ export default function App() {
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        {/* 초기화 버튼: 오클릭 방지를 위해 언어 설정 왼쪽에 이격 배치 */}
                         {totalAllPulls > 0 && (
                             <button
                                 type="button"
@@ -530,7 +683,6 @@ export default function App() {
                             </button>
                         )}
 
-                        {/* 언어 선택 드롭다운 */}
                         <select
                             aria-label="Language"
                             value={lang}
@@ -754,6 +906,11 @@ export default function App() {
                         category={activeTab}
                         onSelectStar5Item={handleSelectStar5Item}
                         cardNotice={cardNotice}
+                        hasManualCalibration={hasManualCalibration}
+                        calibrationError={calibrationError}
+                        onClearCalibrationError={() => setCalibrationError('')}
+                        onApplyCharacterCalibration={handleApplyCharacterCalibration}
+                        onResetCharacterCalibration={handleResetCharacterCalibration}
                     />
                 </section>
             </main>

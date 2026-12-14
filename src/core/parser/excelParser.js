@@ -65,6 +65,7 @@ export const parsePaimonExcelFile = parsePaimonMoeExcel;
 
 /**
  * 시트 행 데이터를 시간순(오래된 순 -> 최신 순)으로 정렬하고 스택/픽뚫 여부를 계산
+ * 동일 초(10연차 동시 출현) 내에서는 #Roll 번호 및 시트 행 순서로 추출 순서를 유지
  */
 export function normalizeWishRows(rows, category) {
     const mapped = rows
@@ -74,7 +75,8 @@ export function normalizeWishRows(rows, category) {
             const time = parseExcelTimestamp(row['Time']);
             const type = String(row['Type'] ?? '').trim();
             const banner = String(row['Banner'] ?? '').trim();
-            const rollNum = Number(row['#Roll'] ?? idx + 1);
+            const parsedRoll = Number(row['#Roll']);
+            const rollNum = Number.isFinite(parsedRoll) && parsedRoll > 0 ? parsedRoll : idx + 1;
             const rawPity = Number(row['Pity'] ?? 0);
 
             return {
@@ -95,6 +97,9 @@ export function normalizeWishRows(rows, category) {
     mapped.sort((a, b) => {
         if (a.time !== b.time) {
             return a.time < b.time ? -1 : 1;
+        }
+        if (a.rollNum !== b.rollNum) {
+            return a.rollNum - b.rollNum;
         }
         return a.originalIndex - b.originalIndex;
     });

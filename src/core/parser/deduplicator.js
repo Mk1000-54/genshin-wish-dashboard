@@ -15,8 +15,32 @@ function normalizeItemType(rawItem) {
     return '무기';
 }
 
+function compareWishIds(idA, idB) {
+    const strA = String(idA || '').trim();
+    const strB = String(idB || '').trim();
+    if (!strA && !strB) return 0;
+    if (!strA) return -1;
+    if (!strB) return 1;
+
+    if (/^\d+$/.test(strA) && /^\d+$/.test(strB)) {
+        try {
+            const bigA = BigInt(strA);
+            const bigB = BigInt(strB);
+            if (bigA < bigB) return -1;
+            if (bigA > bigB) return 1;
+            return 0;
+        } catch {
+            // fallback
+        }
+    }
+
+    if (strA.length !== strB.length) return strA.length - strB.length;
+    return strA.localeCompare(strB);
+}
+
 /**
  * 시간순 정렬 및 Pity 일관성 재계산
+ * 동일 시각(10연차 동시 출현) 내에서도 BigInt(id) 및 #Roll 순서를 엄격히 유지
  */
 function sortAndRecalculatePity(records, category) {
     const indexed = records.map((item, idx) => ({ item, idx }));
@@ -27,14 +51,23 @@ function sortAndRecalculatePity(records, category) {
         if (tA && tB && tA !== tB) {
             return tA < tB ? -1 : 1;
         }
+
         const idA = a.item.id ? String(a.item.id) : '';
         const idB = b.item.id ? String(b.item.id) : '';
         if (idA && idB && idA !== idB) {
-            return idA.localeCompare(idB);
+            return compareWishIds(idA, idB);
         }
+
         // 같은 초(second)에 만료된 엑셀 기록(id 없음)과 API 기록(id 있음)이 섞인 경우, 더 오래된 엑셀 기록을 앞세움
         if (!idA && idB) return -1;
         if (idA && !idB) return 1;
+
+        const rollA = Number(a.item.rollNum);
+        const rollB = Number(b.item.rollNum);
+        if (Number.isFinite(rollA) && Number.isFinite(rollB) && rollA !== rollB) {
+            return rollA - rollB;
+        }
+
         return a.idx - b.idx;
     });
 
@@ -75,7 +108,7 @@ function sortAndRecalculatePity(records, category) {
                     : isStandard5Star(item.name, category)
                 : false;
 
-        // 기존 uid가 있으면 그대로 유지해 수동 별포/궤도 설정 보존
+        // 기존 uid가 있으면 그대로 유지해 수동 별포/확천/궤도 보정 매핑 보존
         const stableUid = item.uid
             ? String(item.uid)
             : item.id
@@ -103,7 +136,6 @@ function sortAndRecalculatePity(records, category) {
  */
 export function mergeWishLists(existingRecords = [], incomingRecords = [], category = 'character') {
     const seenApiIds = new Set();
-    // 키: `${category}|${normTime}|${rarity}` -> 남은 중복 차감 가능 슬롯 수
     const remainingSlotsByBucket = new Map();
     const merged = [];
 

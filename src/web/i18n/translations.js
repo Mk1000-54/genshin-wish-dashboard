@@ -33,7 +33,7 @@ export const TRANSLATIONS = {
         faq1Q: '어떤 원리로 동작하나요?',
         faq1A: '원신 인게임에서 기원 기록 웹페이지를 열면 임시 인증키(authkey)가 포함된 로컬 로그 URL이 생성됩니다. PowerShell 스크립트는 이 URL을 클립보드에 복사하며, Genshin Lucks가 해당 인증키로 호요버스 공식 기록 API에서 최근 6개월 기원 데이터를 가져옵니다.',
         faq2Q: '안전한 건가요? 계정 정지 위험은 없나요?',
-        faq2A: '게임 메모리나 클라이언트 파일을 전혀 변조하지 않고 인게임 웹뷰와 동일한 공식 API 읽기 요청만 수행하므로 안전합니다. 모든 기원 데이터는 외부 서버가 아닌 현재 브라우저의 로컬 저장소(localStorage)에만 보관됩니다.',
+        faq2A: '게임 메모리나 클라이언트 파일을 전혀 변조하지 않고 인게임 웹뷰와 동일한 공식 API 읽기 요청만 수행하므로 안전합니다. 모든 기원 데이터는 외부 서버가 아닌 현재 브라우저의 로컬 저장소(localStorage)에만 보관되며, 소스 코드가 오픈소스로 공개되어 있어 데이터 처리 과정을 누구나 직접 확인할 수 있습니다.',
         faq3Q: '6개월 이전의 과거 기록도 불러올 수 있나요?',
         faq3A: '호요버스 서버 정책상 6개월이 지난 기원 기록은 API에서 조회되지 않습니다. 과거에 Paimon.moe에서 내보낸 백업 엑셀(.xlsx) 파일이 있다면 상단의 [Paimon.moe 엑셀 가져오기] 탭에서 업로드하여 기존 데이터와 중복 없이 병합할 수 있습니다.',
         faq4Q: '운 지표와 별빛포착 확률은 어떤 기준으로 계산되나요?',
@@ -162,7 +162,7 @@ export const TRANSLATIONS = {
         historyTitle: ({ count }) => `5성 획득 기록 (${count}건)`,
         historyEmpty: '아직 기록된 5성 내역이 없습니다.',
         historyCharGuide: ({ halfWin, guaranteed, loss, radiance }) =>
-            `반천 ${halfWin} · 확천 ${guaranteed} · 픽뚫 ${loss} · 별포 ${radiance} (당시 6~8스택 반천장 카드를 클릭하면 별포 발동 여부를 수동 수정할 수 있습니다)`,
+            `반천 ${halfWin} · 확천 ${guaranteed} · 픽뚫 ${loss} · 별포 ${radiance} (6개월 이전 기록 공백으로 스택이 어긋난 경우 우측 상단 [수동 보정] 버튼으로 첫 5성의 확천 여부나 별빛포착 발동 기록을 지정해 역산할 수 있습니다)`,
         historyWepGuide: ({ halfWin, orbit, loss, guaranteed }) =>
             `반천 ${halfWin} · 궤도 ${orbit} · 픽뚫·궤도 ${loss} · 확천 ${guaranteed} (반천 카드를 클릭하면 비지정 '궤도'로 전환됩니다. 같은 배너 내 다음 5성은 '확천'이 되며, 배너가 바뀌면 궤도는 초기화되고 상시 픽뚫·궤도만 픽업군 확정으로 이월됩니다)`,
         historyStdGuide: '최신 획득순으로 정렬됩니다.',
@@ -173,6 +173,25 @@ export const TRANSLATIONS = {
         badgeRadiance: '별포',
         badgeOrbit: '궤도',
         orbitBadgeCount: ({ count }) => `궤도 : ${count}회`,
+
+        // 수동 보정 UI & 모순 검증 안내
+        calibrationOpenBtn: '수동 보정',
+        calibrationDoneBtn: '보정 완료',
+        calibrationResetBtn: '보정 초기화',
+        calibrationSelectHint: '아래 5성 획득 카드 중 수정할 기록을 선택해 주세요.',
+        calibrationPrompt: '어떤 결과로 변경하시겠어요?',
+        calibrationCurrentLabel: ({ outcome }) => `현재: ${outcome}`,
+        calibrationOptionHalf: '반천',
+        calibrationOptionGuaranteed: '확천 (이전 기록 픽뚫)',
+        calibrationOptionRadiance: '별포 (별빛포착)',
+        calibrationApplied: ({ name, outcome }) => `[${name}] 결과가 '${outcome}'(으)로 반영되었습니다.`,
+        calibrationResetDone: '모든 수동 보정 설정이 초기화되었습니다.',
+        calibrationContradictionLowStack: ({ name }) =>
+            `규칙 모순: 앞선 반천장 연승으로 인해 어떤 초기 스택(0~9)을 가정해도 [${name}] 당시 스택이 6 미만이므로 별빛포착이 발동할 수 없습니다. 첫 5성이 '확천'이었거나 앞선 기록에 다른 별빛포착이 있었는지 확인해 주세요.`,
+        calibrationContradictionForced9: ({ name }) =>
+            `규칙 모순: 이전 픽뚫 누적으로 [${name}] 당시 최소 9스택 이상에 도달해 확정 별빛포착(별포)이 발동된 기록이므로 '반천'으로 변경할 수 없습니다.`,
+        calibrationContradictionGeneric:
+            '규칙 모순: 다른 수동 보정 기록의 스택 조건과 충돌하여 변경할 수 없습니다.',
 
         noticeEditBlocked: ({ reason }) => `수정 불가: ${reason}`,
         noticeOrbitSet: ({ name }) => `[${name}] 비지정 픽업 무기로 반영되어 '궤도'로 표시됩니다.`,
@@ -213,7 +232,7 @@ export const TRANSLATIONS = {
         faq1Q: 'How does this work?',
         faq1A: 'Opening the in-game Wish History page generates a temporary log URL containing an authkey. The PowerShell script copies this URL to your clipboard so Genshin Lucks can fetch your last 6 months of wish history from HoYoverse’s official API.',
         faq2Q: 'Is it safe? Can this get my account banned?',
-        faq2A: 'It is safe because it never modifies game files or memory—it only makes the same read-only API requests as the in-game webview. All wish data stays solely in your browser’s localStorage and is never sent to any external server.',
+        faq2A: 'It is safe because it never modifies game files or memory—it only makes the same read-only API requests as the in-game webview. All wish data stays solely in your browser’s localStorage and is never sent to any external server, and you can inspect the open-source code directly to verify how your data is handled.',
         faq3Q: 'Can I import wish history older than 6 months?',
         faq3A: 'Due to HoYoverse server limits, records older than 6 months are unavailable via API. If you have a backup Excel (.xlsx) exported from Paimon.moe, upload it under the [Import Paimon.moe Excel] tab to merge it cleanly.',
         faq4Q: 'How are luck metrics and Capturing Radiance odds calculated?',
@@ -342,7 +361,7 @@ export const TRANSLATIONS = {
         historyTitle: ({ count }) => `5★ Wish History (${count})`,
         historyEmpty: 'No 5★ wishes recorded yet.',
         historyCharGuide: ({ halfWin, guaranteed, loss, radiance }) =>
-            `50/50 Win ${halfWin} · Guaranteed ${guaranteed} · Loss ${loss} · Radiance ${radiance} (Click 6–8 stack 50/50 win cards to toggle Radiance)`,
+            `50/50 Win ${halfWin} · Guaranteed ${guaranteed} · Loss ${loss} · Radiance ${radiance} (Use [Calibrate] at top-right to adjust the first 5★ guarantee or pin a past Capturing Radiance trigger when records older than 6 months are missing)`,
         historyWepGuide: ({ halfWin, orbit, loss, guaranteed }) =>
             `50/50 Win ${halfWin} · Path ${orbit} · Loss·Path ${loss} · Guaranteed ${guaranteed} (Click 50/50 win cards to toggle off-target Path. Next 5★ in same banner becomes Guaranteed; across banners Fate Point resets while standard Loss·Path carries over Featured pool guarantee)`,
         historyStdGuide: 'Sorted from newest to oldest.',
@@ -353,6 +372,24 @@ export const TRANSLATIONS = {
         badgeRadiance: 'Rad.',
         badgeOrbit: 'Path',
         orbitBadgeCount: ({ count }) => `Path: ${count}`,
+
+        calibrationOpenBtn: 'Calibrate',
+        calibrationDoneBtn: 'Done',
+        calibrationResetBtn: 'Reset Edits',
+        calibrationSelectHint: 'Select any 5★ card below to calibrate its outcome.',
+        calibrationPrompt: 'Which outcome should this pull be changed to?',
+        calibrationCurrentLabel: ({ outcome }) => `Current: ${outcome}`,
+        calibrationOptionHalf: '50/50 Win',
+        calibrationOptionGuaranteed: 'Guaranteed (Prior Loss)',
+        calibrationOptionRadiance: 'Capturing Radiance',
+        calibrationApplied: ({ name, outcome }) => `[${name}] updated to '${outcome}'.`,
+        calibrationResetDone: 'All manual calibration settings have been reset.',
+        calibrationContradictionLowStack: ({ name }) =>
+            `Rule conflict: Due to prior 50/50 wins, [${name}] cannot reach 6 stacks under any initial stack (0–9). Check whether your first 5★ was Guaranteed or an earlier pull triggered Radiance.`,
+        calibrationContradictionForced9: ({ name }) =>
+            `Rule conflict: Prior losses push [${name}] to at least 9 stacks, forcing a guaranteed Capturing Radiance trigger.`,
+        calibrationContradictionGeneric:
+            'Rule conflict: This change contradicts stack constraints from another manual calibration.',
 
         noticeEditBlocked: ({ reason }) => `Cannot edit: ${reason}`,
         noticeOrbitSet: ({ name }) => `[${name}] marked as off-target 'Path'.`,
@@ -393,7 +430,7 @@ export const TRANSLATIONS = {
         faq1Q: '它的工作原理是什么？',
         faq1A: '在游戏内打开祈愿历史记录页面时，会生成一个包含临时认证密钥（authkey）的本地日志链接。PowerShell 脚本会将该链接复制到剪贴板，Genshin Lucks 随后通过官方接口获取最近 6 个月的抽卡记录。',
         faq2Q: '安全吗？会有封号风险吗？',
-        faq2A: '不会修改任何游戏内存或客户端文件，仅执行与游戏内网页相同的只读请求，因此非常安全。所有抽卡数据仅保存在当前浏览器的 localStorage 中，不会上传至任何外部服务器。',
+        faq2A: '不会修改任何游戏内存或客户端文件，仅执行与游戏内网页相同的只读请求，因此非常安全。所有抽卡数据仅保存在当前浏览器的 localStorage 中，不会上传至任何外部服务器，且源代码已完全开源，任何人都可以直接审查数据处理过程。',
         faq3Q: '可以导入超过 6 个月的历史记录吗？',
         faq3A: '受限于官方接口策略，超过 6 个月的记录无法直接拉取。如果您之前在 Paimon.moe 导出过 Excel (.xlsx) 备份文件，可在上方【导入 Paimon.moe Excel】标签页上传并合并。',
         faq4Q: '抽卡运气指标与捕获明光概率是如何计算的？',
@@ -481,7 +518,7 @@ export const TRANSLATIONS = {
         radianceNextGuaranteedTooltip: '上次歪常驻触发大保底 (100%)',
         radianceNextBonusTooltip: ({ bonus }) => `基础小保底 50% + 明光加成 ${bonus}%p`,
         radianceStep9Tooltip: '9层：触发概率 100%（必出）',
-        radianceStepTooltip: ({ step, pct }) => `${step}层：触发確率 ${pct}%`,
+        radianceStepTooltip: ({ step, pct }) => `${step}层：触发概率 ${pct}%`,
 
         orbitTitle: '神铸定轨计数',
         orbitGuideTooltip:
@@ -497,7 +534,7 @@ export const TRANSLATIONS = {
         winRateCharEmptyTooltip:
             '结合每次小保底时的捕获明光层数概率，通过泊松二项分布评估您的胜率运气。',
         winRateWepEmptyTooltip:
-            '排除大保底后，按每次小保底实际概率（基础 37.5% / 歪常駐继承UP必出时 50%）评估目标武器运气。',
+            '排除大保底后，按每次小保底实际概率（基础 37.5% / 歪常驻继承UP必出时 50%）评估目标武器运气。',
         winRateCharSummaryTooltip: ({ expWins, expRate, wins, rankText }) =>
             `泊松二项分布分析：结合历次明光层数概率的期望胜场为 ${expWins} 次（${expRate}%），实际 ${wins} 次处于同条件${rankText}。`,
         winRateWepSummaryTooltip: ({ attempts, expWins, wins, rankText }) =>
@@ -522,7 +559,7 @@ export const TRANSLATIONS = {
         historyTitle: ({ count }) => `五星获取记录 (${count} 条)`,
         historyEmpty: '暂无五星抽卡记录。',
         historyCharGuide: ({ halfWin, guaranteed, loss, radiance }) =>
-            `小保底 ${halfWin} · 大保底 ${guaranteed} · 歪 ${loss} · 明光 ${radiance}（点击6~8层小保底卡片可手动切换捕获明光）`,
+            `小保底 ${halfWin} · 大保底 ${guaranteed} · 歪 ${loss} · 明光 ${radiance}（若因缺少6个月前记录导致层数偏移，可点击右上角【手动校正】标记首个五星是否为大保底或指定捕获明光触发记录）`,
         historyWepGuide: ({ halfWin, orbit, loss, guaranteed }) =>
             `小保底 ${halfWin} · 定轨 ${orbit} · 歪·定轨 ${loss} · 大保底 ${guaranteed}（点击小保底卡片可切换为“定轨”；同卡池内下个五星变为大保底，跨卡池定轨值清零，仅歪常驻的UP必出大保底会继承）`,
         historyStdGuide: '按最新获取时间倒序排列。',
@@ -533,6 +570,24 @@ export const TRANSLATIONS = {
         badgeRadiance: '明光',
         badgeOrbit: '定轨',
         orbitBadgeCount: ({ count }) => `定轨：${count} 次`,
+
+        calibrationOpenBtn: '手动校正',
+        calibrationDoneBtn: '完成校正',
+        calibrationResetBtn: '重置校正',
+        calibrationSelectHint: '请点击下方需要修改的五星记录卡片。',
+        calibrationPrompt: '您想将该记录更改为哪种结果？',
+        calibrationCurrentLabel: ({ outcome }) => `当前：${outcome}`,
+        calibrationOptionHalf: '小保底',
+        calibrationOptionGuaranteed: '大保底（继承此前歪常驻）',
+        calibrationOptionRadiance: '明光（捕获明光）',
+        calibrationApplied: ({ name, outcome }) => `[${name}] 已更新为“${outcome}”。`,
+        calibrationResetDone: '已重置所有手动校正设置。',
+        calibrationContradictionLowStack: ({ name }) =>
+            `规则冲突：由于此前连续小保底不歪，无论初始层数（0~9）如何，[${name}] 当时均不足 6 层，无法触发捕获明光。请确认首个五星是否为大保底或更早记录是否触发过明光。`,
+        calibrationContradictionForced9: ({ name }) =>
+            `规则冲突：此前歪常驻累计已使 [${name}] 达到至少 9 层并必定触发捕获明光，无法更改为“小保底”。`,
+        calibrationContradictionGeneric:
+            '规则冲突：该修改与其他手动校正记录的层数条件冲突，无法应用。',
 
         noticeEditBlocked: ({ reason }) => `无法修改：${reason}`,
         noticeOrbitSet: ({ name }) => `[${name}] 已标记为非定轨武器（定轨）。`,
@@ -573,7 +628,7 @@ export const TRANSLATIONS = {
         faq1Q: 'どのような仕組みで動作しますか？',
         faq1A: 'ゲーム内で祈願履歴ページを開くと、一時認証キー（authkey）を含むローカルログURLが生成されます。PowerShellスクリプトがこのURLをクリップボードにコピーし、Genshin Lucksが公式APIから直近6ヶ月分の履歴を取得します。',
         faq2Q: '安全ですか？アカウント停止の危険はありませんか？',
-        faq2A: 'ゲームメモリやクライアントファイルを一切改変せず、ゲーム内画面と同じ公式APIの読み取りリクエストのみを行うため安全です。データは外部サーバーには送信されず、ブラウザのlocalStorageにのみ保存されます。',
+        faq2A: 'ゲームメモリやクライアントファイルを一切改変せず、ゲーム内画面と同じ公式APIの読み取りリクエストのみを行うため安全です。データは外部サーバーには送信されず、ブラウザのlocalStorageにのみ保存され、ソースコードもオープンソースとして公開されているため誰でも直接確認できます。',
         faq3Q: '6ヶ月より前の過去履歴も読み込めますか？',
         faq3A: 'HoYoverseサーバーの仕様上、6ヶ月を超えた履歴はAPIから取得できません。過去にPaimon.moeから書き出したバックアップExcel（.xlsx）がある場合は、上部の【Paimon.moe Excel読込】タブからアップロードして統合できます。',
         faq4Q: '運指標や掴みし明光の確率はどのような基準で計算されますか？',
@@ -702,7 +757,7 @@ export const TRANSLATIONS = {
         historyTitle: ({ count }) => `★5獲得履歴 (${count}件)`,
         historyEmpty: '記録された★5履歴はまだありません。',
         historyCharGuide: ({ halfWin, guaranteed, loss, radiance }) =>
-            `仮天井 ${halfWin} · 確定 ${guaranteed} · すり抜け ${loss} · 明光 ${radiance}（当時6〜8重の仮天井カードをクリックすると明光発動を手動切替できます）`,
+            `仮天井 ${halfWin} · 確定 ${guaranteed} · すり抜け ${loss} · 明光 ${radiance}（6ヶ月以前の履歴欠損でカウントがずれている場合は、右上の【手動補正】から最初の★5の確定 여부や掴みし明光の発動履歴を指定して逆算できます）`,
         historyWepGuide: ({ halfWin, orbit, loss, guaranteed }) =>
             `仮天井 ${halfWin} · 軌定 ${orbit} · すり抜·軌定 ${loss} · 確定 ${guaranteed}（仮天井カードをクリックすると指定外「軌定」に切替可能。同バナー内の次★5は「確定」になり、バナー変更時は命定値がリセットされ恒常すり抜けのPU確定のみ引き継がれます）`,
         historyStdGuide: '最新の獲得順に表示されます。',
@@ -713,6 +768,24 @@ export const TRANSLATIONS = {
         badgeRadiance: '明光',
         badgeOrbit: '軌定',
         orbitBadgeCount: ({ count }) => `軌定 : ${count}回`,
+
+        calibrationOpenBtn: '手動補正',
+        calibrationDoneBtn: '補正完了',
+        calibrationResetBtn: '補正リセット',
+        calibrationSelectHint: '下の★5獲得カードから修正する履歴を選択してください。',
+        calibrationPrompt: 'どの結果に変更しますか？',
+        calibrationCurrentLabel: ({ outcome }) => `現在: ${outcome}`,
+        calibrationOptionHalf: '仮天井',
+        calibrationOptionGuaranteed: '確定（過去すり抜け引継）',
+        calibrationOptionRadiance: '明光（掴みし明光）',
+        calibrationApplied: ({ name, outcome }) => `[${name}] の結果を「${outcome}」に反映しました。`,
+        calibrationResetDone: 'すべての手動補正設定をリセットしました。',
+        calibrationContradictionLowStack: ({ name }) =>
+            `仕様矛盾：過去の仮天井連勝により初期カウント(0〜9)をどう設定しても [${name}] 当時6重未満となるため、掴みし明光は発動できません。最初の★5が確定天井だったか、以前の明光発動履歴を確認してください。`,
+        calibrationContradictionForced9: ({ name }) =>
+            `仕様矛盾：過去のすり抜け累積により [${name}] 当時9重以上に到達して確定発動した明光履歴のため、「仮天井」には変更できません。`,
+        calibrationContradictionGeneric:
+            '仕様矛盾：他の手動補正履歴のカウント条件と競合するため変更できません。',
 
         noticeEditBlocked: ({ reason }) => `変更不可：${reason}`,
         noticeOrbitSet: ({ name }) => `[${name}] を指定外武器「軌定」として反映しました。`,

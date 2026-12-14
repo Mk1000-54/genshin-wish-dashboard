@@ -5,23 +5,66 @@ import {
 } from '../constants/gachaRules.js';
 import { getSinglePull5StarRate, getNext10Pulls5StarRate } from './pmfCalculator.js';
 
-/**
- * 캐릭터 이벤트 기원: 수치 B(0~9스택) 및 수동 별포 연쇄 추적 + 회차별 반천장 확률 벡터 산출
- */
-export function analyzeCharacterProbabilityState(
-    allCharacterWishes = [],
-    manualRadianceIds = []
-) {
-    const manualSet = new Set(manualRadianceIds.map(String));
-    const star5List = allCharacterWishes.filter((w) => w.rarity === 5);
+function normalizeCharacterOverrides(overridesOrLegacyIds = [], star5Items = []) {
+    const raw = Array.isArray(overridesOrLegacyIds)
+        ? {
+            firstGuaranteedKey: null,
+            manualRadianceIds: overridesOrLegacyIds,
+            manualNormalIds: [],
+        }
+        : (overridesOrLegacyIds || {});
 
-    let currentPity5 = 0;
-    for (let i = allCharacterWishes.length - 1; i >= 0; i--) {
-        if (allCharacterWishes[i].rarity === 5) break;
-        currentPity5++;
+    const rawFirstKey = raw.firstGuaranteedKey ? String(raw.firstGuaranteedKey) : null;
+    const firstCard = star5Items[0] || null;
+    const effectiveFirstGuaranteedKey =
+        firstCard && firstCard.itemKey === rawFirstKey && firstCard.isFeatured
+            ? rawFirstKey
+            : null;
+
+    const manualRadianceIds = Array.from(
+        new Set((raw.manualRadianceIds || []).map(String))
+    ).filter((id) => id !== effectiveFirstGuaranteedKey);
+
+    const radianceSet = new Set(manualRadianceIds);
+    const manualNormalIds = Array.from(
+        new Set((raw.manualNormalIds || []).map(String))
+    ).filter((id) => id !== effectiveFirstGuaranteedKey && !radianceSet.has(id));
+
+    return {
+        effectiveFirstGuaranteedKey,
+        manualRadianceIds,
+        manualNormalIds,
+    };
+}
+
+function buildFailureDiagnosis(failures = [], star5Items = []) {
+    if (!failures.length) {
+        return { code: 'CONTRADICTION', itemKey: null, itemName: '', stackBefore: null };
     }
 
-    let stackB = RADIANCE_STACK_B_CONFIG.initialStack; // 3스택 시작
+    // 가장 뒤쪽(늦은 시점)까지 진행했다가 실패한 케이스가 사용자 의도와 가장 직접적인 충돌 원인
+    const deepest = [...failures].sort((a, b) => b.stepIndex - a.stepIndex)[0];
+    const targetItem = star5Items[deepest.stepIndex] || {};
+
+    return {
+        code: deepest.code,
+        itemKey: targetItem.itemKey || null,
+        itemName: targetItem.name || '',
+        stackBefore: deepest.stackBefore ?? null,
+    };
+}
+
+function simulateCharacterTimeline(star5Items, initialS0, normalizedOverrides) {
+    const {
+        effectiveFirstGuaranteedKey,
+        manualRadianceIds,
+        manualNormalIds,
+    } = normalizedOverrides;
+
+    const manualRadianceSet = new Set(manualRadianceIds);
+    const manualNormalSet = new Set(manualNormalIds);
+
+    let stackB = initialS0;
     let isGuaranteed = false;
     let halfPityWins = 0;
     let halfPityLosses = 0;
@@ -29,29 +72,52 @@ export function analyzeCharacterProbabilityState(
     let guaranteedWinsCount = 0;
 
     const halfPityProbs = [];
-    const conflictItems = [];
-    const validManualIds = [];
+    const appliedManualRadianceIds = [];
+    const appliedManualNormalIds = [];
+    const taggedStar5List = [];
 
-    const taggedStar5List = star5List.map((item, idx) => {
-        const itemKey = String(item.uid || item.id || `${item.time}_${item.name}_${idx}`);
-        const pullTime = new Date(item.time).getTime();
-        const isAfter50 = !Number.isNaN(pullTime) && pullTime >= RADIANCE_RELEASE_TIMESTAMP;
+    for (let idx = 0; idx < star5Items.length; idx++) {
+        const item = star5Items[idx];
+        const { itemKey, isAfter50 } = item;
+        const isFirstCard = idx === 0;
         const stackBefore = stackB;
 
+        if (isFirstCard && effectiveFirstGuaranteedKey === itemKey && item.isFeatured) {
+            isGuaranteed = true;
+        }
+
         if (isGuaranteed) {
+            if (manualRadianceSet.has(itemKey) || manualNormalSet.has(itemKey)) {
+                return {
+                    valid: false,
+                    stepIndex: idx,
+                    code: 'GUARANTEED_LOCKED',
+                    stackBefore,
+                };
+            }
+
+            const isBoundaryGuaranteed =
+                isFirstCard && effectiveFirstGuaranteedKey === itemKey;
             isGuaranteed = false;
             guaranteedWinsCount += 1;
-            return {
+
+            taggedStar5List.push({
                 ...item,
                 itemKey,
+                isFirstCharStar5: isFirstCard,
+                isBoundaryGuaranteed,
                 pullOutcome: '확천',
                 isAfter50,
                 stackBefore,
                 stackAfter: stackB,
                 canToggleRadiance: false,
+                canCalibrate: isFirstCard && Boolean(item.isFeatured),
                 isForcedRadiance: false,
-                blockReason: '이전 픽뚫로 인한 확정천장(확천) 기록은 별빛포착으로 변경할 수 없습니다.',
-            };
+                blockReason: isFirstCard
+                    ? ''
+                    : '이전 픽뚫로 인한 확정천장(확천) 기록은 변경할 수 없습니다.',
+            });
+            continue;
         }
 
         const trialRadianceRate = isAfter50 ? (RADIANCE_STACK_B_CONFIG.rates[stackBefore] ?? 0) : 0;
@@ -66,94 +132,134 @@ export function analyzeCharacterProbabilityState(
             halfPityWins += 1;
 
             if (!isAfter50) {
-                return {
+                if (manualRadianceSet.has(itemKey)) {
+                    return {
+                        valid: false,
+                        stepIndex: idx,
+                        code: 'PRE_50_VERSION',
+                        stackBefore,
+                    };
+                }
+                if (manualNormalSet.has(itemKey)) {
+                    appliedManualNormalIds.push(itemKey);
+                }
+
+                taggedStar5List.push({
                     ...item,
                     itemKey,
+                    isFirstCharStar5: isFirstCard,
+                    isBoundaryGuaranteed: false,
                     pullOutcome: '반천',
                     isAfter50: false,
                     stackBefore,
                     stackAfter: stackB,
                     canToggleRadiance: false,
+                    canCalibrate: isFirstCard,
                     isForcedRadiance: false,
                     blockReason: '5.0 버전(2024-08-28) 이전 기록에는 별빛포착 시스템이 적용되지 않습니다.',
-                };
+                });
+                continue;
             }
 
+            // 9스택 이상: 규칙상 100% 확정 별빛포착 발동 -> 3스택 초기화
             if (stackBefore >= 9) {
+                if (manualNormalSet.has(itemKey)) {
+                    return {
+                        valid: false,
+                        stepIndex: idx,
+                        code: 'FORCED_RADIANCE_9',
+                        stackBefore,
+                    };
+                }
+
                 confirmedRadianceCount += 1;
                 stackB = RADIANCE_STACK_B_CONFIG.resetOnRadiance;
-                return {
+
+                taggedStar5List.push({
                     ...item,
                     itemKey,
+                    isFirstCharStar5: isFirstCard,
+                    isBoundaryGuaranteed: false,
                     pullOutcome: '별포',
                     isAfter50: true,
                     stackBefore,
                     stackAfter: stackB,
                     canToggleRadiance: false,
+                    canCalibrate: true,
                     isForcedRadiance: true,
                     blockReason: '당시 9스택 이상이므로 공식에 의해 100% 확정 발동된 별빛포착 기록입니다.',
-                };
+                });
+                continue;
             }
 
-            if (stackBefore >= 6 && stackBefore <= 8) {
-                const isManual = manualSet.has(itemKey);
-                if (isManual) {
-                    validManualIds.push(itemKey);
-                    confirmedRadianceCount += 1;
-                    stackB = RADIANCE_STACK_B_CONFIG.resetOnRadiance;
+            // 수동 별빛포착 기준점(Anchor) 검증: 최소 6스택 이상이어야 성립
+            if (manualRadianceSet.has(itemKey)) {
+                if (stackBefore < 6) {
                     return {
-                        ...item,
-                        itemKey,
-                        pullOutcome: '별포',
-                        isAfter50: true,
+                        valid: false,
+                        stepIndex: idx,
+                        code: 'LOW_STACK_FOR_RADIANCE',
                         stackBefore,
-                        stackAfter: stackB,
-                        canToggleRadiance: true,
-                        isForcedRadiance: false,
-                        blockReason: '',
                     };
                 }
 
-                stackB = Math.max(
-                    RADIANCE_STACK_B_CONFIG.minStack,
-                    stackB + RADIANCE_STACK_B_CONFIG.onWinDelta
-                );
-                return {
+                appliedManualRadianceIds.push(itemKey);
+                confirmedRadianceCount += 1;
+                stackB = RADIANCE_STACK_B_CONFIG.resetOnRadiance;
+
+                taggedStar5List.push({
                     ...item,
                     itemKey,
-                    pullOutcome: '반천',
+                    isFirstCharStar5: isFirstCard,
+                    isBoundaryGuaranteed: false,
+                    pullOutcome: '별포',
                     isAfter50: true,
                     stackBefore,
                     stackAfter: stackB,
-                    canToggleRadiance: true,
+                    canToggleRadiance: stackBefore >= 6 && stackBefore <= 8,
+                    canCalibrate: true,
                     isForcedRadiance: false,
                     blockReason: '',
-                };
-            }
-
-            if (manualSet.has(itemKey)) {
-                conflictItems.push({
-                    itemKey,
-                    name: item.name,
-                    time: item.time,
-                    stackBefore,
                 });
+                continue;
             }
 
+            if (manualNormalSet.has(itemKey)) {
+                appliedManualNormalIds.push(itemKey);
+            }
+
+            const inNaturalToggleRange = stackBefore >= 6 && stackBefore <= 8;
             stackB = Math.max(
                 RADIANCE_STACK_B_CONFIG.minStack,
                 stackB + RADIANCE_STACK_B_CONFIG.onWinDelta
             );
-            return {
+
+            taggedStar5List.push({
                 ...item,
                 itemKey,
+                isFirstCharStar5: isFirstCard,
+                isBoundaryGuaranteed: false,
                 pullOutcome: '반천',
                 isAfter50: true,
                 stackBefore,
                 stackAfter: stackB,
-                canToggleRadiance: false,
+                canToggleRadiance: inNaturalToggleRange,
+                canCalibrate: true,
                 isForcedRadiance: false,
-                blockReason: `당시 스택이 ${stackBefore}스택입니다. 별빛포착은 6~8스택 구간에서만 확률 발동하므로 수정할 수 없습니다.`,
+                blockReason: inNaturalToggleRange
+                    ? ''
+                    : `당시 계산 스택이 ${stackBefore}스택입니다. 상단 [수동 보정] 버튼으로 과거 별빛포착이나 첫 5성 확천 여부를 보정할 수 있습니다.`,
+            });
+            continue;
+        }
+
+        // 상시 5성 획득 (픽뚫)
+        if (manualRadianceSet.has(itemKey) || manualNormalSet.has(itemKey)) {
+            return {
+                valid: false,
+                stepIndex: idx,
+                code: 'LOSS_LOCKED',
+                stackBefore,
             };
         }
 
@@ -166,63 +272,231 @@ export function analyzeCharacterProbabilityState(
             );
         }
 
-        return {
+        taggedStar5List.push({
             ...item,
             itemKey,
+            isFirstCharStar5: isFirstCard,
+            isBoundaryGuaranteed: false,
             pullOutcome: '픽뚫',
             isAfter50,
             stackBefore,
             stackAfter: stackB,
             canToggleRadiance: false,
+            canCalibrate: false,
             isForcedRadiance: false,
-            blockReason: '픽뚫(상시 5성) 기록은 별빛포착으로 변경할 수 없습니다.',
-        };
-    });
-
-    const nextPull5StarRate = getSinglePull5StarRate('character', currentPity5);
-    const next10Pulls5StarRate = getNext10Pulls5StarRate('character', currentPity5);
-
-    const radianceTriggerRate = isGuaranteed
-        ? 0
-        : (RADIANCE_STACK_B_CONFIG.rates[stackB] ?? 0);
-
-    const nextFeaturedRate = isGuaranteed
-        ? 1.0
-        : stackB >= 9
-            ? 1.0
-            : 0.5 + 0.5 * radianceTriggerRate;
-
-    const pureHalfPityWins = Math.max(0, halfPityWins - confirmedRadianceCount);
-    const pureHalfPityAttempts = pureHalfPityWins + halfPityLosses;
+            blockReason: '픽뚫(상시 5성) 기록은 변경할 수 없습니다.',
+        });
+    }
 
     return {
-        currentPity5,
+        valid: true,
+        initialS0,
         stackB,
         isGuaranteed,
-        nextPull5StarRate,
-        next10Pulls5StarRate,
-        radianceTriggerRate,
-        nextFeaturedRate,
         halfPityWins,
         halfPityLosses,
-        totalHalfPityAttempts: halfPityWins + halfPityLosses,
         halfPityProbs,
         confirmedRadianceCount,
         guaranteedWinsCount,
-        pureHalfPityWins,
-        pureHalfPityAttempts,
         taggedStar5List,
-        conflictItems,
-        validManualIds,
+        appliedManualRadianceIds,
+        appliedManualNormalIds,
     };
 }
 
 /**
- * 무기 이벤트 기원 상태 분석:
- * - '픽뚫·궤도' (상시 5성): 궤도 스택 1 + 픽업군 확정. 같은 배너 내 다음 5성은 '확천', 배너 변경 시 궤도는 초기화되나 픽업군 확정은 이월되어 다음 5성은 무조건 이벤트 무기(반천/궤도 선택 가능).
- * - '궤도' (비지정 이벤트 무기): 궤도 스택 1. 같은 배너 내 다음 5성은 '확천', 배너 변경 시 궤도 스택 미이월로 일반 '반천' 복귀.
- * - '반천': 원하는 픽업 무기 획득 (클릭 시 '궤도'로 토글 가능)
- * - '확천': 이전 궤도 스택이 같은 배너 내에서 발동되어 지정 무기를 확정한 경우
+ * 캐릭터 이벤트 기원:
+ * - 초기 스택 S0(0~9) 전수 검증(CSP)으로 기준점(별포) 역산 및 규칙 모순 감지
+ * - 첫 5성 경계(반천/확천) 보정 지원
+ */
+export function analyzeCharacterProbabilityState(
+    allCharacterWishes = [],
+    overridesOrLegacyIds = []
+) {
+    const rawStar5List = allCharacterWishes.filter((w) => w.rarity === 5);
+
+    let currentPity5 = 0;
+    for (let i = allCharacterWishes.length - 1; i >= 0; i--) {
+        if (allCharacterWishes[i].rarity === 5) break;
+        currentPity5++;
+    }
+
+    const preparedStar5 = rawStar5List.map((item, idx) => {
+        const itemKey = String(item.uid || item.id || `${item.time}_${item.name}_${idx}`);
+        const pullTime = new Date(item.time).getTime();
+        const isAfter50 = !Number.isNaN(pullTime) && pullTime >= RADIANCE_RELEASE_TIMESTAMP;
+        return {
+            ...item,
+            itemKey,
+            isAfter50,
+        };
+    });
+
+    const normalizedOverrides = normalizeCharacterOverrides(overridesOrLegacyIds, preparedStar5);
+
+    const validSolutions = [];
+    const failures = [];
+
+    for (let s0 = RADIANCE_STACK_B_CONFIG.minStack; s0 <= RADIANCE_STACK_B_CONFIG.maxStack; s0++) {
+        const sim = simulateCharacterTimeline(preparedStar5, s0, normalizedOverrides);
+        if (sim.valid) {
+            validSolutions.push(sim);
+        } else {
+            failures.push(sim);
+        }
+    }
+
+    const isValid = validSolutions.length > 0;
+    let chosenSolution;
+
+    if (isValid) {
+        // 기본 시작 스택(3)이 유효하면 우선 채택, 아니면 모순을 만족하는 최소 초기 스택 채택
+        chosenSolution =
+            validSolutions.find((sol) => sol.initialS0 === RADIANCE_STACK_B_CONFIG.initialStack) ||
+            validSolutions[0];
+    } else {
+        // 모순이 발생한 경우 기존 기본 시뮬레이션 결과를 반환하되 isValid: false 및 원인 진단 첨부
+        chosenSolution = simulateCharacterTimeline(
+            preparedStar5,
+            RADIANCE_STACK_B_CONFIG.initialStack,
+            {
+                effectiveFirstGuaranteedKey: null,
+                manualRadianceIds: [],
+                manualNormalIds: [],
+            }
+        );
+    }
+
+    const nextPull5StarRate = getSinglePull5StarRate('character', currentPity5);
+    const next10Pulls5StarRate = getNext10Pulls5StarRate('character', currentPity5);
+
+    const radianceTriggerRate = chosenSolution.isGuaranteed
+        ? 0
+        : (RADIANCE_STACK_B_CONFIG.rates[chosenSolution.stackB] ?? 0);
+
+    const nextFeaturedRate = chosenSolution.isGuaranteed
+        ? 1.0
+        : chosenSolution.stackB >= 9
+            ? 1.0
+            : 0.5 + 0.5 * radianceTriggerRate;
+
+    const pureHalfPityWins = Math.max(
+        0,
+        chosenSolution.halfPityWins - chosenSolution.confirmedRadianceCount
+    );
+    const pureHalfPityAttempts = pureHalfPityWins + chosenSolution.halfPityLosses;
+
+    return {
+        isValid,
+        failureDiagnosis: isValid ? null : buildFailureDiagnosis(failures, preparedStar5),
+        inferredInitialStack: chosenSolution.initialS0,
+        validInitialStacks: validSolutions.map((sol) => sol.initialS0),
+        currentPity5,
+        stackB: chosenSolution.stackB,
+        isGuaranteed: chosenSolution.isGuaranteed,
+        nextPull5StarRate,
+        next10Pulls5StarRate,
+        radianceTriggerRate,
+        nextFeaturedRate,
+        halfPityWins: chosenSolution.halfPityWins,
+        halfPityLosses: chosenSolution.halfPityLosses,
+        totalHalfPityAttempts: chosenSolution.halfPityWins + chosenSolution.halfPityLosses,
+        halfPityProbs: chosenSolution.halfPityProbs,
+        confirmedRadianceCount: chosenSolution.confirmedRadianceCount,
+        guaranteedWinsCount: chosenSolution.guaranteedWinsCount,
+        pureHalfPityWins,
+        pureHalfPityAttempts,
+        taggedStar5List: chosenSolution.taggedStar5List,
+        conflictItems: [],
+        validManualIds: chosenSolution.appliedManualRadianceIds,
+        validManualNormalIds: chosenSolution.appliedManualNormalIds,
+        effectiveFirstGuaranteedKey: normalizedOverrides.effectiveFirstGuaranteedKey,
+    };
+}
+
+/**
+ * 추가 데이터(URL 재연동 / 과거 엑셀) 병합 시 기존 수동 보정 상태를 최대한 보존하고,
+ * 새로 합쳐진 과거 기록과 논리적으로 충돌하는 항목만 자동 정리
+ */
+export function reconcileCharacterManualOverrides(allCharacterWishes = [], overrides = {}) {
+    const baseCheck = analyzeCharacterProbabilityState(allCharacterWishes, overrides);
+    if (baseCheck.isValid) {
+        return {
+            firstCharGuaranteedItemKey: baseCheck.effectiveFirstGuaranteedKey,
+            manualRadianceIds: baseCheck.validManualIds,
+            manualNormalIds: baseCheck.validManualNormalIds,
+        };
+    }
+
+    // 1단계: 과거 기록이 앞에 추가되어 첫 5성 경계 보정이 무효화되었는지 재확인
+    const withoutFirstGuar = {
+        firstGuaranteedKey: null,
+        manualRadianceIds: overrides.manualRadianceIds || [],
+        manualNormalIds: overrides.manualNormalIds || [],
+    };
+    const checkWithoutFirst = analyzeCharacterProbabilityState(
+        allCharacterWishes,
+        withoutFirstGuar
+    );
+    if (checkWithoutFirst.isValid) {
+        return {
+            firstCharGuaranteedItemKey: null,
+            manualRadianceIds: checkWithoutFirst.validManualIds,
+            manualNormalIds: checkWithoutFirst.validManualNormalIds,
+        };
+    }
+
+    // 2단계: 최신 기록부터 우선 유지하면서 모순을 유발하는 개별 보정 ID만 제거
+    const star5Order = new Map();
+    allCharacterWishes
+        .filter((w) => w.rarity === 5)
+        .forEach((item, idx) => {
+            const key = String(item.uid || item.id || `${item.time}_${item.name}_${idx}`);
+            star5Order.set(key, idx);
+        });
+
+    const sortNewestFirst = (ids = []) =>
+        [...ids].sort((a, b) => (star5Order.get(b) ?? -1) - (star5Order.get(a) ?? -1));
+
+    const keptRadiance = [];
+    for (const id of sortNewestFirst(overrides.manualRadianceIds)) {
+        const trial = analyzeCharacterProbabilityState(allCharacterWishes, {
+            firstGuaranteedKey: null,
+            manualRadianceIds: [...keptRadiance, id],
+            manualNormalIds: [],
+        });
+        if (trial.isValid) {
+            keptRadiance.push(id);
+        }
+    }
+
+    const keptNormal = [];
+    for (const id of sortNewestFirst(overrides.manualNormalIds)) {
+        const trial = analyzeCharacterProbabilityState(allCharacterWishes, {
+            firstGuaranteedKey: null,
+            manualRadianceIds: keptRadiance,
+            manualNormalIds: [...keptNormal, id],
+        });
+        if (trial.isValid) {
+            keptNormal.push(id);
+        }
+    }
+
+    const finalState = analyzeCharacterProbabilityState(allCharacterWishes, {
+        firstGuaranteedKey: null,
+        manualRadianceIds: keptRadiance,
+        manualNormalIds: keptNormal,
+    });
+
+    return {
+        firstCharGuaranteedItemKey: null,
+        manualRadianceIds: finalState.validManualIds,
+        manualNormalIds: finalState.validManualNormalIds,
+    };
+}
+
+/**
+ * 무기 이벤트 기원 상태 분석
  */
 export function analyzeWeaponProbabilityState(
     allWeaponWishes = [],
@@ -241,10 +515,9 @@ export function analyzeWeaponProbabilityState(
     const nextPull5StarRate = getSinglePull5StarRate('weapon', currentPity5);
     const next10Pulls5StarRate = getNext10Pulls5StarRate('weapon', currentPity5);
 
-    // 상태 변수
-    let fatePointActive = false;          // 현재 배너 내 궤도 스택 1 보유 여부
-    let fatePointPhaseId = '';            // 궤도 스택이 쌓인 배너 회차 ID
-    let featuredPoolGuaranteed = false;   // 상시 픽뚫로 인한 픽업군(75%->100%) 확정 이월 여부
+    let fatePointActive = false;
+    let fatePointPhaseId = '';
+    let featuredPoolGuaranteed = false;
 
     let rawFeaturedWeapons = 0;
     let standardLosses = 0;
@@ -260,14 +533,11 @@ export function analyzeWeaponProbabilityState(
         const itemKey = String(item.uid || item.id || `${item.time}_${item.name}_${idx}`);
         const phaseId = getWeaponBannerPhaseId(item.time);
 
-        // 배너가 변경되었는지 확인 (둘 다 유효한 회차 ID가 있고 서로 다르면 배너 변경)
         if (fatePointActive && fatePointPhaseId && phaseId && fatePointPhaseId !== phaseId) {
-            // 배너가 바뀌면 궤도 스택은 0으로 초기화됨 (단, featuredPoolGuaranteed는 이월 유지!)
             fatePointActive = false;
             fatePointPhaseId = '';
         }
 
-        // 1. 같은 배너 내에서 궤도 스택이 살아있는 경우 -> 무조건 지정 목표 무기('확천')
         if (fatePointActive) {
             fatePointActive = false;
             fatePointPhaseId = '';
@@ -285,9 +555,7 @@ export function analyzeWeaponProbabilityState(
             };
         }
 
-        // 2. 배너가 바뀌어 궤도는 초기화되었으나, 직전 상시 픽뚫로 픽업군 확정이 이월된 경우 (이벤트 무기 A/B 중 50% 확률)
         if (featuredPoolGuaranteed) {
-            // 예외 방어: 기록 누락 등으로 상시가 또 찍힌 경우
             if (item.isStandard) {
                 standardLosses += 1;
                 halfPityAttempts += 1;
@@ -310,14 +578,13 @@ export function analyzeWeaponProbabilityState(
             const canToggle = Boolean(item.isFeatured);
             const isManualOrbit = canToggle && manualOrbitSet.has(itemKey);
 
-            // 픽업군 확정 상태에서 이벤트 무기를 뽑았으므로 기존 픽업군 확정 이월은 소모됨
             featuredPoolGuaranteed = false;
 
             if (isManualOrbit) {
                 validManualOrbitIds.push(itemKey);
                 orbitCount += 1;
                 halfPityAttempts += 1;
-                attemptProbs.push(0.5); // 픽업군 확정 상태에서의 목표 확률 50%
+                attemptProbs.push(0.5);
                 fatePointActive = true;
                 fatePointPhaseId = phaseId;
 
@@ -334,7 +601,7 @@ export function analyzeWeaponProbabilityState(
 
             halfPityTargetWins += 1;
             halfPityAttempts += 1;
-            attemptProbs.push(0.5); // 픽업군 확정 상태에서의 목표 확률 50%
+            attemptProbs.push(0.5);
 
             return {
                 ...item,
@@ -349,7 +616,6 @@ export function analyzeWeaponProbabilityState(
             };
         }
 
-        // 3. 일반 반천장 구간 (목표 37.5% / 비지정 픽업 37.5% / 상시 25%)
         if (item.isStandard) {
             standardLosses += 1;
             halfPityAttempts += 1;
@@ -407,7 +673,6 @@ export function analyzeWeaponProbabilityState(
         };
     });
 
-    // 수동 궤도 토글 기록이 없으면 기존 fallbackOffset 반영
     const hasManualOrbitRecords = validManualOrbitIds.length > 0;
     const effectiveOffset = hasManualOrbitRecords
         ? orbitCount
@@ -420,7 +685,6 @@ export function analyzeWeaponProbabilityState(
     const totalLosses = standardLosses + effectiveOffset;
     const targetWins = Math.max(0, rawFeaturedWeapons - effectiveOffset);
 
-    // 현재 시점(Date.now()) 기준으로 마지막 5성 이후 배너가 바뀌었는지 판별
     const currentPhaseId = getWeaponBannerPhaseId(Date.now());
     const isSameCurrentBanner =
         fatePointActive &&

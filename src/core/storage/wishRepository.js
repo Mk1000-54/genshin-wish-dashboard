@@ -7,7 +7,10 @@ const DEFAULT_STATE = {
         standard: [],
     },
     weaponLossOffset: 0,
-    manualRadianceIds: [], // 플레이어가 수동 지정한 조기 별빛포착 5성 식별자 목록
+    firstCharGuaranteedItemKey: null, // 기록상 가장 오래된 첫 5성이 이전 픽뚫 이월 '확천'인지 여부
+    manualRadianceIds: [],          // 플레이어가 수동 지정한 별빛포착(별포) 5성 식별자 목록
+    manualNormalIds: [],            // 플레이어가 수동 지정한 일반 반천 5성 식별자 목록
+    manualWeaponOrbitIds: [],
     lastUpdated: null,
 };
 

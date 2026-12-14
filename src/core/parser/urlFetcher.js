@@ -11,6 +11,29 @@ const BANNER_TARGETS = [
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function compareWishIds(idA, idB) {
+    const strA = String(idA || '').trim();
+    const strB = String(idB || '').trim();
+    if (!strA && !strB) return 0;
+    if (!strA) return -1;
+    if (!strB) return 1;
+
+    if (/^\d+$/.test(strA) && /^\d+$/.test(strB)) {
+        try {
+            const bigA = BigInt(strA);
+            const bigB = BigInt(strB);
+            if (bigA < bigB) return -1;
+            if (bigA > bigB) return 1;
+            return 0;
+        } catch {
+            // fallback
+        }
+    }
+
+    if (strA.length !== strB.length) return strA.length - strB.length;
+    return strA.localeCompare(strB);
+}
+
 /**
  * 붙여넣은 기원 기록 URL 유효성 검증 및 파라미터 추출
  */
@@ -44,7 +67,7 @@ export function parseGachaAuthUrl(rawUrl) {
 }
 
 /**
- * 호요버스 API 단일 페이지 호출 (로컬 Vite 프록시 우선 사용)
+ * 호요버스 API 단일 페이지 호출 (프록시 경로 사용)
  */
 async function fetchGachaLogPage(authParams, gachaType, page, endId) {
     const query = new URLSearchParams({
@@ -91,12 +114,13 @@ async function fetchGachaLogPage(authParams, gachaType, page, endId) {
 
 /**
  * 수집된 원본 API 레코드를 대시보드 표준 Wish 객체로 변환 (오래된 순 정렬 및 pity 계산)
+ * 동일 10연차(동일 timestamp) 내에서도 BigInt(id) 오름차순으로 실제 추출 순서를 보장
  */
 function normalizeFetchedItems(rawItems, category) {
     const sorted = [...rawItems].sort((a, b) => {
         const timeDiff = new Date(a.time).getTime() - new Date(b.time).getTime();
         if (timeDiff !== 0) return timeDiff;
-        return String(a.id).localeCompare(String(b.id));
+        return compareWishIds(a.id, b.id);
     });
 
     let pity5 = 0;
