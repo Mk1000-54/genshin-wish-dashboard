@@ -340,7 +340,7 @@ export function MeanReversionCard({
 }
 
 /**
- * 4. 5성 획득 기록 (캐릭터 수동 보정 모드 + 모바일 뷰포트 대응 포함)
+ * 4. 5성 획득 기록 (캐릭터 수동 보정 모드 분리 + 모바일 뷰포트 대응 포함)
  */
 export function Star5HistoryList({
                                      taggedStar5Items = [],
@@ -445,7 +445,6 @@ export function Star5HistoryList({
         if (onClearCalibrationError) onClearCalibrationError();
         setSelectedCalibrateKey(itemKey);
 
-        // 모바일 등 좁은 화면에서 하단 카드를 선택했을 때 상단 선택 바가 가려져 있으면 부드럽게 스크롤
         requestAnimationFrame(() => {
             const panelEl = calibrationPanelRef.current;
             if (!panelEl) return;
@@ -635,17 +634,15 @@ export function Star5HistoryList({
                 <div className="max-h-[40rem] overflow-y-auto pr-1">
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5 lg:grid-cols-4">
                         {displayItems.map((item, idx) => {
-                            const isCharEditable = category === 'character' && item.canToggleRadiance;
-                            const isWeaponEditable = category === 'weapon' && item.canToggleOrbit;
-                            const isClickable = isCalibrating
-                                ? Boolean(item.canCalibrate)
-                                : isCharEditable || isWeaponEditable;
+                            const isWeaponTab = category === 'weapon';
+                            const isCharCalibrating = category === 'character' && isCalibrating;
+                            const isWeaponEditable = isWeaponTab && item.canToggleOrbit;
                             const isHighlighted =
                                 item.pullOutcome === '별포' ||
                                 item.pullOutcome === '궤도' ||
                                 Boolean(item.isBoundaryGuaranteed);
                             const isSelectedInCalibrate =
-                                isCalibrating && selectedCalibrateKey === item.itemKey;
+                                isCharCalibrating && selectedCalibrateKey === item.itemKey;
                             const isNoticed = cardNotice?.itemKey === item.itemKey;
                             const shortDate = item.time ? item.time.split(' ')[0] : '';
                             const badge = item.pullOutcome ? getOutcomeBadge(item.pullOutcome) : null;
@@ -660,7 +657,7 @@ export function Star5HistoryList({
                                     cardNotice.type === 'warning'
                                         ? 'border-amber-400 bg-[#222436] ring-2 ring-amber-400/40'
                                         : 'border-emerald-400 bg-[#1a262c] ring-2 ring-emerald-400/40';
-                            } else if (isCalibrating) {
+                            } else if (isCharCalibrating) {
                                 cardSurfaceClass = item.canCalibrate
                                     ? 'border-sky-400/40 bg-[#1b2238] hover:border-sky-300 hover:bg-[#222b47]'
                                     : 'border-[#242a3d] bg-[#121520] opacity-60';
@@ -668,26 +665,34 @@ export function Star5HistoryList({
                                 cardSurfaceClass = 'border-amber-400/50 bg-[#1a1d2e]';
                             }
 
+                            const interactionClass = isCharCalibrating
+                                ? item.canCalibrate
+                                    ? 'cursor-pointer ring-1 ring-amber-400/20 hover:border-amber-300/80 hover:bg-[#1e2338]'
+                                    : 'cursor-pointer'
+                                : isWeaponTab
+                                    ? isWeaponEditable
+                                        ? 'cursor-pointer ring-1 ring-amber-400/20 hover:border-amber-300/80 hover:bg-[#1e2338]'
+                                        : 'cursor-pointer'
+                                    : '';
+
                             return (
                                 <div
                                     key={item.itemKey || idx}
                                     onClick={(e) => {
-                                        if (category === 'character' && isCalibrating) {
+                                        if (isCharCalibrating) {
                                             handleSelectCardInCalibrateMode(item.itemKey);
                                             return;
                                         }
-                                        if ((category === 'character' || category === 'weapon') && onSelectStar5Item) {
+                                        if (isWeaponTab && onSelectStar5Item) {
                                             onSelectStar5Item({ ...item, name: localizedName }, e.currentTarget);
                                         }
                                     }}
-                                    title={item.blockReason || item.time || undefined}
-                                    className={`relative flex flex-col justify-between rounded-xl border px-3 py-2.5 transition ${cardSurfaceClass} ${
-                                        isClickable
-                                            ? 'cursor-pointer ring-1 ring-amber-400/20 hover:border-amber-300/80 hover:bg-[#1e2338]'
-                                            : category === 'character' || category === 'weapon'
-                                                ? 'cursor-pointer'
-                                                : ''
-                                    }`}
+                                    title={
+                                        (isWeaponTab || isCharCalibrating ? item.blockReason : null) ||
+                                        item.time ||
+                                        undefined
+                                    }
+                                    className={`relative flex flex-col justify-between rounded-xl border px-3 py-2.5 transition ${cardSurfaceClass} ${interactionClass}`}
                                 >
                                     <div className="flex items-center justify-between gap-1.5">
                                         <span className="truncate text-xs font-bold text-white sm:text-sm">

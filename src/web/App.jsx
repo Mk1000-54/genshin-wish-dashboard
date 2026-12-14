@@ -238,7 +238,6 @@ export default function App() {
                 if (nextFirstGuarKey === key) {
                     nextFirstGuarKey = null;
                 }
-                // 기본 시뮬레이션상 9스택 이상으로 강제 별포가 되는 경우라면, 초기 스택을 낮춰 반천이 성립하는지 검증
                 const probeWithoutNormal = analyzeCharacterProbabilityState(prev.wishes.character, {
                     firstGuaranteedKey: nextFirstGuarKey,
                     manualRadianceIds: nextRadIds,
@@ -310,73 +309,16 @@ export default function App() {
         });
     };
 
+    /**
+     * 무기 탭 전용 신의궤도 픽뚫 보정 토글
+     */
     const handleSelectStar5Item = (item, targetEl) => {
+        if (activeTab !== 'weapon') return;
+
         const rect = targetEl?.getBoundingClientRect?.();
         const placement = rect && rect.top < 140 ? 'bottom' : 'top';
 
-        if (activeTab === 'weapon') {
-            if (!item.canToggleOrbit) {
-                setCardNotice({
-                    itemKey: item.itemKey,
-                    type: 'warning',
-                    placement,
-                    text: t('noticeEditBlocked', { reason: item.blockReason || '' }),
-                });
-                return;
-            }
-
-            setDashboardState((prev) => {
-                const exists = prev.manualWeaponOrbitIds.includes(item.itemKey);
-                const candidateIds = exists
-                    ? prev.manualWeaponOrbitIds.filter((id) => id !== item.itemKey)
-                    : [...prev.manualWeaponOrbitIds, item.itemKey];
-
-                const simulated = analyzeWeaponProbabilityState(
-                    prev.wishes.weapon,
-                    candidateIds,
-                    prev.weaponLossOffset
-                );
-
-                const saved = saveDashboardData({
-                    ...prev,
-                    manualWeaponOrbitIds: simulated.validManualOrbitIds,
-                    weaponLossOffset: simulated.orbitCount,
-                });
-
-                let noticeText = exists
-                    ? t('noticeOrbitUnset', { name: item.name })
-                    : t('noticeOrbitSet', { name: item.name });
-
-                if (!exists) {
-                    const toggledIdx = simulated.taggedStar5List.findIndex(
-                        (entry) => entry.itemKey === item.itemKey
-                    );
-                    const nextStar5 =
-                        toggledIdx >= 0 ? simulated.taggedStar5List[toggledIdx + 1] : null;
-
-                    if (nextStar5) {
-                        if (nextStar5.pullOutcome === '확천') {
-                            noticeText = t('noticeOrbitSetSameBanner', { name: item.name });
-                        } else {
-                            noticeText = t('noticeOrbitSetDiffBanner', { name: item.name });
-                        }
-                    }
-                }
-
-                setCardNotice({
-                    itemKey: item.itemKey,
-                    type: 'success',
-                    placement,
-                    text: noticeText,
-                });
-
-                return normalizeLoadedState(saved);
-            });
-            return;
-        }
-
-        // 일반 보기 상태에서는 기존 6~8스택 퀵 토글 유지
-        if (!item.canToggleRadiance) {
+        if (!item.canToggleOrbit) {
             setCardNotice({
                 itemKey: item.itemKey,
                 type: 'warning',
@@ -387,41 +329,48 @@ export default function App() {
         }
 
         setDashboardState((prev) => {
-            const exists = prev.manualRadianceIds.includes(item.itemKey);
+            const exists = prev.manualWeaponOrbitIds.includes(item.itemKey);
             const candidateIds = exists
-                ? prev.manualRadianceIds.filter((id) => id !== item.itemKey)
-                : [...prev.manualRadianceIds, item.itemKey];
+                ? prev.manualWeaponOrbitIds.filter((id) => id !== item.itemKey)
+                : [...prev.manualWeaponOrbitIds, item.itemKey];
 
-            const simulated = analyzeCharacterProbabilityState(prev.wishes.character, {
-                firstGuaranteedKey: prev.firstCharGuaranteedItemKey,
-                manualRadianceIds: candidateIds,
-                manualNormalIds: prev.manualNormalIds,
-            });
-
-            if (!simulated.isValid) {
-                setCardNotice({
-                    itemKey: item.itemKey,
-                    type: 'warning',
-                    placement,
-                    text: formatCalibrationFailure(simulated.failureDiagnosis),
-                });
-                return prev;
-            }
+            const simulated = analyzeWeaponProbabilityState(
+                prev.wishes.weapon,
+                candidateIds,
+                prev.weaponLossOffset
+            );
 
             const saved = saveDashboardData({
                 ...prev,
-                firstCharGuaranteedItemKey: simulated.effectiveFirstGuaranteedKey,
-                manualRadianceIds: simulated.validManualIds,
-                manualNormalIds: simulated.validManualNormalIds,
+                manualWeaponOrbitIds: simulated.validManualOrbitIds,
+                weaponLossOffset: simulated.orbitCount,
             });
+
+            let noticeText = exists
+                ? t('noticeOrbitUnset', { name: item.name })
+                : t('noticeOrbitSet', { name: item.name });
+
+            if (!exists) {
+                const toggledIdx = simulated.taggedStar5List.findIndex(
+                    (entry) => entry.itemKey === item.itemKey
+                );
+                const nextStar5 =
+                    toggledIdx >= 0 ? simulated.taggedStar5List[toggledIdx + 1] : null;
+
+                if (nextStar5) {
+                    if (nextStar5.pullOutcome === '확천') {
+                        noticeText = t('noticeOrbitSetSameBanner', { name: item.name });
+                    } else {
+                        noticeText = t('noticeOrbitSetDiffBanner', { name: item.name });
+                    }
+                }
+            }
 
             setCardNotice({
                 itemKey: item.itemKey,
                 type: 'success',
                 placement,
-                text: exists
-                    ? t('noticeRadianceUnset', { stack: item.stackBefore })
-                    : t('noticeRadianceSet', { stack: item.stackBefore }),
+                text: noticeText,
             });
 
             return normalizeLoadedState(saved);
