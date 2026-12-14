@@ -3,6 +3,8 @@ import { fetchAllWishesFromUrl } from '../../core/parser/urlFetcher.js';
 import * as excelParser from '../../core/parser/excelParser.js';
 import { useLanguage } from '../i18n/LanguageContext.jsx';
 
+const GITHUB_REPO_URL = 'https://github.com/Mk1000-54/genshin-wish-dashboard';
+
 const DRAG_HINT_BY_LANG = {
     ko: {
         dropZone: '여기로 .xlsx / .xls 파일을 끌어다 놓거나 클릭하여 선택하세요',
@@ -52,12 +54,33 @@ export default function ImportModal({ isOpen, onClose, onImportSuccess }) {
             : '';
     const powershellScript = `$ErrorActionPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; iex ((New-Object Net.WebClient).DownloadString('${origin}/getlink.ps1'))`;
 
+    const renderFaqAnswer = (rawAnswer) => {
+        const text = String(rawAnswer || '');
+        if (!text.includes('{github}')) return text;
+
+        const [before, after] = text.split('{github}');
+        return (
+            <>
+                {before}
+                <a
+                    href={GITHUB_REPO_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#7aa2ff] underline underline-offset-2 hover:text-blue-300"
+                >
+                    GitHub
+                </a>
+                {after}
+            </>
+        );
+    };
+
     const faqItems = [
-        { q: t('faq1Q'), a: t('faq1A') },
-        { q: t('faq2Q'), a: t('faq2A') },
-        { q: t('faq3Q'), a: t('faq3A') },
-        { q: t('faq4Q'), a: t('faq4A') },
-        { q: t('faq5Q'), a: t('faq5A') },
+        { q: t('faq1Q'), a: renderFaqAnswer(t('faq1A')) },
+        { q: t('faq2Q'), a: renderFaqAnswer(t('faq2A')) },
+        { q: t('faq3Q'), a: renderFaqAnswer(t('faq3A')) },
+        { q: t('faq4Q'), a: renderFaqAnswer(t('faq4A')) },
+        { q: t('faq5Q'), a: renderFaqAnswer(t('faq5A')) },
     ];
 
     const getLocalizedBannerLabel = (info) => {
@@ -298,7 +321,7 @@ export default function ImportModal({ isOpen, onClose, onImportSuccess }) {
                                         {faqItems.map((item, idx) => (
                                             <div key={idx}>
                                                 <p className="font-semibold text-[#7aa2ff]">Q. {item.q}</p>
-                                                <p className="mt-1 text-slate-400">{item.a}</p>
+                                                <p className="mt-1 break-keep text-slate-400">{item.a}</p>
                                             </div>
                                         ))}
                                     </div>
@@ -308,11 +331,11 @@ export default function ImportModal({ isOpen, onClose, onImportSuccess }) {
 
                         {/* Step 3 ~ 5: 인게임 안내 */}
                         <div className="space-y-3 text-sm text-slate-200">
-                            <div className="flex items-center gap-3.5">
-                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-500 text-xs font-bold">
+                            <div className="flex items-start gap-3.5">
+                                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-500 text-xs font-bold">
                                     3
                                 </span>
-                                <span>{t('modalStep3')}</span>
+                                <span className="break-keep leading-relaxed">{t('modalStep3')}</span>
                             </div>
                             <div className="flex items-center gap-3.5">
                                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-500 text-xs font-bold">
@@ -420,7 +443,7 @@ export default function ImportModal({ isOpen, onClose, onImportSuccess }) {
                         </div>
                     </form>
                 ) : (
-                    /* Paimon.moe 엑셀 파일 업로드 탭 (드래그 앤 드롭 + 클릭 공용) */
+                    /* 엑셀 파일 업로드 탭 (드래그 앤 드롭 + 클릭 공용) */
                     <div className="space-y-4">
                         <div
                             role="button"
@@ -446,10 +469,10 @@ export default function ImportModal({ isOpen, onClose, onImportSuccess }) {
                                 {isDragging ? '📥' : '📄'}
                             </div>
 
-                            <p className="text-sm font-semibold text-slate-200">
+                            <p className="break-keep text-sm font-semibold text-slate-200">
                                 {isDragging ? dragTexts.dropActive : t('modalExcelTitle')}
                             </p>
-                            <p className="mt-1 text-xs text-slate-400">
+                            <p className="mt-1.5 break-keep text-xs leading-relaxed text-amber-300/90">
                                 {isDragging ? dragTexts.dropZone : t('modalExcelDesc')}
                             </p>
                             <p className="mt-1 text-[11px] text-slate-500">{dragTexts.dropZone}</p>
